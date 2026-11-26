@@ -30,7 +30,9 @@ openlogi-hidpp = { path = "crates/openlogi-hidpp" }
 openlogi-hid = { path = "crates/openlogi-hid" }
 openlogi-device = { path = "crates/openlogi-device" }
 anyhow = "1"
-tokio = { version = "1", features = ["rt", "macros", "sync", "time"] }
+# rt-multi-thread：UniFFI 导出的 async 函数由宿主的调用线程直接轮询，
+# 没有隐式 Tokio 运行时；调用方自己起运行时之前，库内两条后端都无从运行。
+tokio = { version = "1", features = ["rt", "rt-multi-thread", "macros", "sync", "time"] }
 async-hid = { workspace = true }
 futures-lite = { workspace = true }
 

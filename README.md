@@ -36,9 +36,10 @@ cargo build --release
 use device_battery_lib::api::BatteryLib;
 
 let lib = BatteryLib::new();
-let snapshot = lib.enumerate_devices().await?;
+// 枚举是阻塞调用，运行时由库自带。
+let snapshot = lib.enumerate_devices()?;
 for device in &snapshot.devices {
-    println!("{:?} {}: {}%", device.vendor, device.name, device.percentage);
+    println!("{} {}: {}%", device.device_id, device.name, device.percentage);
 }
 ```
 

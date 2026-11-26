@@ -98,9 +98,11 @@ gobley-uniffi-bindgen --library target/release/device_battery_lib.dll \
 
 创建入口对象。构造本身不触达硬件。
 
-### `suspend enumerateDevices(): BatterySnapshot`
+### `enumerateDevices(): BatterySnapshot`
 
-枚举罗技与飞智设备及其电量快照。接口为异步：底层探测耗时数百毫秒到数秒，由调用方的调度器承载，不阻塞调用线程。
+枚举罗技与飞智设备及其电量快照。底层探测耗时数百毫秒到数秒，因此这是阻塞调用，调用方须放到后台线程或协程上执行。
+
+库自带 Tokio 运行时：探测链用到的定时器与异步锁都要求运行时上下文，缺少它的线程上直接调用会 panic，因此该入口不依赖调用方提供运行时。运行时随进程常驻并由库独占持有，不随单次调用创建或销毁。
 
 ### `BatterySnapshot.readBattery(index: Int): BatteryDeviceInfo`
 
@@ -111,10 +113,12 @@ gobley-uniffi-bindgen --library target/release/device_battery_lib.dll \
 ### Kotlin
 
 ```kotlin
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import notifyrelay.battery.ffi.BatteryLib
 
-val snapshot = runBlocking {
+// 枚举阻塞调用线程，放到 IO 调度器上执行。
+val snapshot = withContext(Dispatchers.IO) {
     BatteryLib().enumerateDevices()
 }
 for (device in snapshot.devices) {
@@ -128,7 +132,8 @@ for (device in snapshot.devices) {
 use device_battery_lib::api::BatteryLib;
 
 let lib = BatteryLib::new();
-let snapshot = lib.enumerate_devices().await?;
+// 库自带运行时，这里在普通线程上直接调用即可。
+let snapshot = lib.enumerate_devices()?;
 for device in &snapshot.devices {
     println!("{} {}: {}% {:?} {:?}", device.device_id, device.name, device.percentage, device.level, device.status);
 }
@@ -149,5 +154,5 @@ for device in &snapshot.devices {
 
 ## 线程安全
 
-- 同一进程内可安全地从多个线程并发调用枚举函数（内部每次调用创建独立的 tokio 运行时）。
+- 同一进程内可安全地从多个线程并发调用枚举函数：运行时随进程常驻、由库独占持有，并发首次调用只会建成一个。
 - 枚举结果按值返回，不存在需要调用方释放的裸指针或句柄。

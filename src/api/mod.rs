@@ -3,10 +3,11 @@
 //! 直接复用 `openlogi-hid` 的完整 HID++ 实现（枚举 + 电量探测），
 //! Kotlin 绑定由 gobley-uniffi-bindgen 生成；本层只做类型映射。
 
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use openlogi_core::device::{BatteryLevel, BatteryStatus};
 use openlogi_hid::enumerate;
+use tokio::runtime::{Builder, Runtime};
 
 /// 电量等级。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
@@ -141,6 +142,37 @@ fn logitech_device_id(vendor_id: u16, product_id: u16, slot: u8) -> String {
     format!("logitech:{vendor_id:04x}:{product_id:04x}:{slot}")
 }
 
+/// 库自有的 Tokio 运行时。
+///
+/// UniFFI 导出的 async 函数只负责产出 future，轮询发生在宿主的调用线程上，
+/// 库内没有任何地方替它建运行时。而两条后端都要求运行时上下文：
+/// HID++ 的探测用 `tokio::time::timeout`，底层通道是 `tokio::sync::Mutex`
+/// 与 `tokio::select!`，没有运行时会直接 panic（"there is no reactor running"）。
+///
+/// 运行时长驻进程、由本库持有：设备枚举会复用进程级的 HID 节点缓存与句柄，
+/// 而每次调用各建一个运行时会让这些共享状态在不同运行时之间迁移。
+/// 用多线程调度器，使阻塞式主机 IO 与探测并发能同时在多个工作线程上推进。
+static RUNTIME: OnceLock<Runtime> = OnceLock::new();
+
+/// 取得库自有运行时；首次调用时创建，创建失败即整个枚举失败。
+fn runtime() -> Result<&'static Runtime, BatteryError> {
+    if let Some(runtime) = RUNTIME.get() {
+        return Ok(runtime);
+    }
+    let built = Builder::new_multi_thread()
+        .enable_all()
+        .thread_name("device-battery-lib")
+        .build()
+        .map_err(|error| BatteryError::Enumerate {
+            detail: format!("无法创建 Tokio 运行时：{error}"),
+        })?;
+    // 并发首次调用可能都走到这里：以先存者为唯一运行时，其余丢弃自己的实例。
+    let _ = RUNTIME.set(built);
+    RUNTIME.get().ok_or_else(|| BatteryError::Enumerate {
+        detail: "Tokio 运行时初始化失败".to_string(),
+    })
+}
+
 /// 枚举所有 HID++ 设备及其电量。
 async fn collect_devices() -> Result<Vec<BatteryDeviceInfo>, BatteryError> {
     let inventories = enumerate().await.map_err(|error| BatteryError::Enumerate {
@@ -250,8 +282,12 @@ impl BatteryLib {
     /// 枚举设备并读取电量快照。
     ///
     /// 罗技与飞智各自独立枚举：一个后端失败不影响另一个后端的结果。
-    pub async fn enumerate_devices(&self) -> Result<BatterySnapshot, BatteryError> {
-        let mut devices = collect_devices().await.unwrap_or_default();
+    ///
+    /// 非 async：枚举在本库自有的 Tokio 运行时上阻塞执行，调用线程等到两条后端都给出结果才返回。
+    pub fn enumerate_devices(&self) -> Result<BatterySnapshot, BatteryError> {
+        let mut devices = runtime()?
+            .block_on(collect_devices())
+            .unwrap_or_default();
         devices.extend(collect_flydigi_devices());
         Ok(BatterySnapshot { devices })
     }

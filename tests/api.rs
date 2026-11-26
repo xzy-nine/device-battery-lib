@@ -4,7 +4,7 @@
 //! 枚举本身的实际行为由 `examples/demo.rs` 在真机上冒烟。
 
 use device_battery_lib::api::{
-    BatteryDeviceInfo, BatteryError, BatteryLevelKind, BatterySnapshot, ChargeStatus,
+    BatteryDeviceInfo, BatteryError, BatteryLevelKind, BatteryLib, BatterySnapshot, ChargeStatus,
 };
 
 /// 构造一条设备快照，字段取值互不相同以便断言逐字段映射。
@@ -92,6 +92,27 @@ fn offline_device_without_battery_is_preserved() {
 
     assert!(!offline.online);
     assert!(!offline.has_battery);
+}
+
+/// 枚举入口自带运行时：普通线程上直接调用也不 panic。
+///
+/// 回归用例。探针链上的 `tokio::time::timeout` 与 `tokio::sync::Mutex` 要求运行时上下文，
+/// 而 UniFFI 的绑定在与硬件无关的线程上轮询 future，没有运行时就 panic
+/// （"there is no reactor running"）。本用例在没有外部运行时的测试线程上调用导出入口。
+///
+/// 断言只覆盖「不 panic、不返回错误」：真实设备的有无不属于本层契约。
+#[test]
+fn enumerate_devices_supplies_its_own_runtime() {
+    let lib = BatteryLib::new();
+
+    let snapshot = lib
+        .enumerate_devices()
+        .expect("枚举入口自身须提供运行时");
+
+    // 每台设备的标识都带厂商前缀；本机有没有设备不属于本层契约。
+    for device in &snapshot.devices {
+        assert!(device.device_id.contains(':'), "标识须带厂商前缀");
+    }
 }
 
 #[test]
