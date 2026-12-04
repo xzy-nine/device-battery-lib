@@ -128,17 +128,46 @@ impl HidppChannel {
         let mut data = [address, 0x00, 0x00, 0x00];
         data[1..].copy_from_slice(&parameters);
 
-        let response = Message::from(
-            self.send(
+        let payload = self
+            .register_round_trip(
+                device,
+                address,
+                MessageType::GetRegister,
                 Message::Short(
                     MessageHeader {
                         device_index: device,
                         sub_id: MessageType::GetRegister.into(),
                     },
                     data,
-                )
-                .into(),
-                move |raw| is_rap_response(device, MessageType::GetRegister, address, raw),
+                ),
+            )
+            .await?;
+
+        let [_, p1, p2, p3, ..] = payload;
+        Ok([p1, p2, p3])
+    }
+
+    /// 发送一次寄存器访问并返回响应载荷的副本化结果。
+    ///
+    /// 四个读写入口的差异只在报文类型、消息长度与返回值的切片范围；发送、等待
+    /// 响应、错误码判定的流程完全一致，集中在此以免各自重复。
+    ///
+    /// # Errors
+    ///
+    /// 响应为 [`MessageType::Error`] 且错误码可识别时返回
+    /// [`Hidpp10Error::RegisterAccess`]；错误码不可识别时返回
+    /// [`Hidpp10Error::UnsupportedResponse`]。
+    async fn register_round_trip(
+        &self,
+        device: u8,
+        address: u8,
+        message_type: MessageType,
+        message: Message,
+    ) -> Result<[u8; LONG_REPORT_LENGTH - 3], Hidpp10Error> {
+        let response = Message::from(
+            self.send(
+                message.into(),
+                move |raw| is_rap_response(device, message_type, address, raw),
             )
             .await?,
         );
@@ -148,12 +177,10 @@ impl HidppChannel {
         if response.header().sub_id == MessageType::Error.into() {
             let err =
                 ErrorType::try_from(payload[2]).map_err(|_| Hidpp10Error::UnsupportedResponse)?;
-
             return Err(Hidpp10Error::RegisterAccess(err));
         }
 
-        let [_, p1, p2, p3, ..] = payload;
-        Ok([p1, p2, p3])
+        Ok(payload)
     }
 
     /// Writes data to a short 3-byte register using HID++1.0/RAP.
@@ -166,27 +193,19 @@ impl HidppChannel {
         let mut data = [address, 0x00, 0x00, 0x00];
         data[1..].copy_from_slice(&payload);
 
-        let response = Message::from(
-            self.send(
-                Message::Short(
-                    MessageHeader {
-                        device_index: device,
-                        sub_id: MessageType::SetRegister.into(),
-                    },
-                    data,
-                )
-                .into(),
-                move |raw| is_rap_response(device, MessageType::SetRegister, address, raw),
-            )
-            .await?,
-        );
-
-        if response.header().sub_id == MessageType::Error.into() {
-            let err = ErrorType::try_from(response.extend_payload()[2])
-                .map_err(|_| Hidpp10Error::UnsupportedResponse)?;
-
-            return Err(Hidpp10Error::RegisterAccess(err));
-        }
+        self.register_round_trip(
+            device,
+            address,
+            MessageType::SetRegister,
+            Message::Short(
+                MessageHeader {
+                    device_index: device,
+                    sub_id: MessageType::SetRegister.into(),
+                },
+                data,
+            ),
+        )
+        .await?;
 
         Ok(())
     }
@@ -201,29 +220,20 @@ impl HidppChannel {
         let mut data = [address, 0x00, 0x00, 0x00];
         data[1..].copy_from_slice(&parameters);
 
-        let response = Message::from(
-            self.send(
+        let payload = self
+            .register_round_trip(
+                device,
+                address,
+                MessageType::GetLongRegister,
                 Message::Short(
                     MessageHeader {
                         device_index: device,
                         sub_id: MessageType::GetLongRegister.into(),
                     },
                     data,
-                )
-                .into(),
-                move |raw| is_rap_response(device, MessageType::GetLongRegister, address, raw),
+                ),
             )
-            .await?,
-        );
-
-        let payload = response.extend_payload();
-
-        if response.header().sub_id == MessageType::Error.into() {
-            let err =
-                ErrorType::try_from(payload[2]).map_err(|_| Hidpp10Error::UnsupportedResponse)?;
-
-            return Err(Hidpp10Error::RegisterAccess(err));
-        }
+            .await?;
 
         let [_, rest @ ..] = payload;
         Ok(rest)
@@ -240,27 +250,19 @@ impl HidppChannel {
         data[0] = address;
         data[1..].copy_from_slice(&payload);
 
-        let response = Message::from(
-            self.send(
-                Message::Long(
-                    MessageHeader {
-                        device_index: device,
-                        sub_id: MessageType::SetLongRegister.into(),
-                    },
-                    data,
-                )
-                .into(),
-                move |raw| is_rap_response(device, MessageType::SetLongRegister, address, raw),
-            )
-            .await?,
-        );
-
-        if response.header().sub_id == MessageType::Error.into() {
-            let err = ErrorType::try_from(response.extend_payload()[2])
-                .map_err(|_| Hidpp10Error::UnsupportedResponse)?;
-
-            return Err(Hidpp10Error::RegisterAccess(err));
-        }
+        self.register_round_trip(
+            device,
+            address,
+            MessageType::SetLongRegister,
+            Message::Long(
+                MessageHeader {
+                    device_index: device,
+                    sub_id: MessageType::SetLongRegister.into(),
+                },
+                data,
+            ),
+        )
+        .await?;
 
         Ok(())
     }
