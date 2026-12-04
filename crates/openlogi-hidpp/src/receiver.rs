@@ -16,7 +16,11 @@ use std::sync::Arc;
 use openlogi_device_registry::receiver::{ReceiverProtocol, find_receiver};
 use thiserror::Error;
 
-use crate::{channel::HidppChannel, protocol::v10::Hidpp10Error};
+use crate::{
+    channel::{HidppChannel, MessageListenerGuard},
+    emitter::EventEmitter,
+    protocol::v10::{self, Hidpp10Error},
+};
 
 pub mod bolt;
 pub mod unifying;
@@ -63,6 +67,49 @@ impl Receiver {
             Self::Unifying(unifying) => unifying.get_unique_id().await,
         }
     }
+}
+
+/// 按协议校验通道后，装配一台接收器的监听器与事件发射器。
+///
+/// Bolt 与 Unifying 的 `Receiver::new` 除协议枚举与事件解码函数外完全相同：
+/// 校验 VID/PID 归属、建立事件发射器、登记受保护的报文监听器、组装结构体。
+/// 差异由 `protocol` 与 `decode` 两个参数承载，装配流程只此一份。
+///
+/// `decode` 只在报文不是某个请求的响应时调用：已匹配的报文是响应而非通知。
+///
+/// # Errors
+///
+/// 通道的 VID/PID 不属于 `protocol` 对应的接收器时返回
+/// [`ReceiverError::UnknownReceiver`]。
+pub(crate) fn assemble_receiver<E, D>(
+    chan: Arc<HidppChannel>,
+    protocol: ReceiverProtocol,
+    decode: D,
+) -> Result<(Arc<EventEmitter<E>>, Arc<MessageListenerGuard>), ReceiverError>
+where
+    E: Clone + Send + Sync + 'static,
+    D: Fn(&v10::Message) -> Option<E> + Send + Sync + 'static,
+{
+    if find_receiver(chan.vendor_id, chan.product_id).is_none_or(|r| r.protocol != protocol) {
+        return Err(ReceiverError::UnknownReceiver);
+    }
+
+    let emitter = Arc::new(EventEmitter::new());
+
+    let listener = chan.add_msg_listener_guarded({
+        let emitter = Arc::clone(&emitter);
+        move |raw, matched| {
+            // 已匹配到某个请求的报文是响应，不是通知。
+            if matched {
+                return;
+            }
+            if let Some(event) = decode(&v10::Message::from(raw)) {
+                emitter.emit(event);
+            }
+        }
+    });
+
+    Ok((emitter, Arc::new(listener)))
 }
 
 /// Represents an error returned by a receiver.

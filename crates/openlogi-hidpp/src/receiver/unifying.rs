@@ -11,7 +11,7 @@
 use std::sync::Arc;
 
 use num_enum::{FromPrimitive, IntoPrimitive, TryFromPrimitive};
-use openlogi_device_registry::receiver::{ReceiverProtocol, find_receiver};
+use openlogi_device_registry::receiver::ReceiverProtocol;
 
 use crate::{
     channel::{HidppChannel, MessageListenerGuard},
@@ -81,31 +81,13 @@ impl Receiver {
     /// Returns [`ReceiverError::UnknownReceiver`] when the channel's VID/PID
     /// doesn't match any known Unifying receiver.
     pub fn new(chan: Arc<HidppChannel>) -> Result<Self, ReceiverError> {
-        if find_receiver(chan.vendor_id, chan.product_id)
-            .is_none_or(|receiver| receiver.protocol != ReceiverProtocol::Unifying)
-        {
-            return Err(ReceiverError::UnknownReceiver);
-        }
-
-        let emitter = Arc::new(EventEmitter::new());
-
-        let listener = chan.add_msg_listener_guarded({
-            let emitter = Arc::clone(&emitter);
-            move |raw, matched| {
-                // A report already matched to an outgoing request is a
-                // response, not a notification.
-                if matched {
-                    return;
-                }
-
-                if let Some(event) = decode_notification(&v10::Message::from(raw)) {
-                    emitter.emit(event);
-                }
-            }
-        });
-
+        let (emitter, listener) = super::assemble_receiver(
+            Arc::clone(&chan),
+            ReceiverProtocol::Unifying,
+            decode_notification,
+        )?;
         Ok(Receiver {
-            _listener: Arc::new(listener),
+            _listener: listener,
             chan,
             emitter,
         })

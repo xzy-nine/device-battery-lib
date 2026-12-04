@@ -15,13 +15,13 @@ use std::sync::Arc;
 use derive_builder::Builder;
 use futures::{FutureExt, pin_mut, select};
 use num_enum::{IntoPrimitive, TryFromPrimitive};
-use openlogi_device_registry::receiver::{ReceiverProtocol, find_receiver};
+use openlogi_device_registry::receiver::ReceiverProtocol;
 
 use super::{RECEIVER_DEVICE_INDEX, ReceiverError};
 use crate::{
     channel::{HidppChannel, MessageListenerGuard},
     emitter::EventEmitter,
-    protocol::v10::{self, Hidpp10Error},
+    protocol::v10::Hidpp10Error,
 };
 
 mod event;
@@ -106,32 +106,13 @@ impl Receiver {
     /// match the ones of any known Bolt receiver, this function will return
     /// [`ReceiverError::UnknownReceiver`].
     pub fn new(chan: Arc<HidppChannel>) -> Result<Self, ReceiverError> {
-        if find_receiver(chan.vendor_id, chan.product_id)
-            .is_none_or(|receiver| receiver.protocol != ReceiverProtocol::Bolt)
-        {
-            return Err(ReceiverError::UnknownReceiver);
-        }
-
-        let emitter = Arc::new(EventEmitter::new());
-
-        let listener = chan.add_msg_listener_guarded({
-            let emitter = Arc::clone(&emitter);
-
-            move |raw, matched| {
-                // A report already matched to an outgoing request is a
-                // response, not a notification.
-                if matched {
-                    return;
-                }
-
-                if let Some(event) = event::decode(&v10::Message::from(raw)) {
-                    emitter.emit(event);
-                }
-            }
-        });
-
+        let (emitter, listener) = super::assemble_receiver(
+            Arc::clone(&chan),
+            ReceiverProtocol::Bolt,
+            |message| event::decode(message),
+        )?;
         Ok(Receiver {
-            _listener: Arc::new(listener),
+            _listener: listener,
             chan,
             emitter,
         })
