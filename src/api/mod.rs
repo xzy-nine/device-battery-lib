@@ -285,9 +285,7 @@ impl BatteryLib {
     ///
     /// 非 async：枚举在本库自有的 Tokio 运行时上阻塞执行，调用线程等到两条后端都给出结果才返回。
     pub fn enumerate_devices(&self) -> Result<BatterySnapshot, BatteryError> {
-        let mut devices = runtime()?
-            .block_on(collect_devices())
-            .unwrap_or_default();
+        let mut devices = runtime()?.block_on(collect_devices()).unwrap_or_default();
         devices.extend(collect_flydigi_devices());
         Ok(BatterySnapshot { devices })
     }

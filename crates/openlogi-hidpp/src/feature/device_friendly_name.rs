@@ -3,7 +3,10 @@
 
 use openlogi_hidpp_derive::Feature;
 
-use crate::{feature::FeatureEndpoint, protocol::v20::Hidpp20Error};
+use crate::{
+    feature::{FeatureEndpoint, read_whole_name},
+    protocol::v20::Hidpp20Error,
+};
 
 /// Implements the `DeviceFriendlyName` / `0x0007` feature.
 #[derive(Clone, Feature)]
@@ -36,29 +39,7 @@ impl DeviceFriendlyNameFeature {
     /// A convenience wrapper implementing this functionality is provided as
     /// [`Self::get_whole_friendly_name`].
     pub async fn get_friendly_name(&self, index: u8) -> Result<[u8; 15], Hidpp20Error> {
-        let payload = self
-            .endpoint
-            .call(1, [index, 0x00, 0x00])
-            .await?
-            .extend_payload();
-
-        Ok([
-            payload[1],
-            payload[2],
-            payload[3],
-            payload[4],
-            payload[5],
-            payload[6],
-            payload[7],
-            payload[8],
-            payload[9],
-            payload[10],
-            payload[11],
-            payload[12],
-            payload[13],
-            payload[14],
-            payload[15],
-        ])
+        self.name_chunk(NAME_FUNCTION, index).await
     }
 
     /// Retrieves the whole friendly name of the device by first calling
@@ -66,21 +47,10 @@ impl DeviceFriendlyNameFeature {
     /// [`Self::get_friendly_name`] until all characters were received.
     pub async fn get_whole_friendly_name(&self) -> Result<String, Hidpp20Error> {
         let count = self.get_friendly_name_length().await?.name_length;
-        let mut string = String::with_capacity(count as usize);
-
-        let mut len = 0;
-        while len < count as usize {
-            #[expect(
-                clippy::cast_possible_truncation,
-                reason = "len < count as usize and count is a u8, so len always fits in u8"
-            )]
-            let index = len as u8;
-            let part = self.get_friendly_name(index).await?;
-            string.push_str(str::from_utf8(&part).map_err(|_| Hidpp20Error::UnsupportedResponse)?);
-            len = string.len();
-        }
-
-        Ok(string.trim_end_matches(char::from(0)).to_string())
+        read_whole_name(count, |index| async move {
+            Ok(self.name_chunk(NAME_FUNCTION, index).await?.to_vec())
+        })
+        .await
     }
 
     /// Retrieves a chunk of characters of the default friendly name of the
@@ -94,29 +64,7 @@ impl DeviceFriendlyNameFeature {
     /// A convenience wrapper implementing this functionality is provided as
     /// [`Self::get_whole_default_friendly_name`].
     pub async fn get_default_friendly_name(&self, index: u8) -> Result<[u8; 15], Hidpp20Error> {
-        let payload = self
-            .endpoint
-            .call(2, [index, 0x00, 0x00])
-            .await?
-            .extend_payload();
-
-        Ok([
-            payload[1],
-            payload[2],
-            payload[3],
-            payload[4],
-            payload[5],
-            payload[6],
-            payload[7],
-            payload[8],
-            payload[9],
-            payload[10],
-            payload[11],
-            payload[12],
-            payload[13],
-            payload[14],
-            payload[15],
-        ])
+        self.name_chunk(DEFAULT_NAME_FUNCTION, index).await
     }
 
     /// Retrieves the whole default friendly name of the device by first calling
@@ -124,21 +72,13 @@ impl DeviceFriendlyNameFeature {
     /// [`Self::get_default_friendly_name`] until all characters were received.
     pub async fn get_whole_default_friendly_name(&self) -> Result<String, Hidpp20Error> {
         let count = self.get_friendly_name_length().await?.default_name_length;
-        let mut string = String::with_capacity(count as usize);
-
-        let mut len = 0;
-        while len < count as usize {
-            #[expect(
-                clippy::cast_possible_truncation,
-                reason = "len < count as usize and count is a u8, so len always fits in u8"
-            )]
-            let index = len as u8;
-            let part = self.get_default_friendly_name(index).await?;
-            string.push_str(str::from_utf8(&part).map_err(|_| Hidpp20Error::UnsupportedResponse)?);
-            len = string.len();
-        }
-
-        Ok(string.trim_end_matches(char::from(0)).to_string())
+        read_whole_name(count, |index| async move {
+            Ok(self
+                .name_chunk(DEFAULT_NAME_FUNCTION, index)
+                .await?
+                .to_vec())
+        })
+        .await
     }
 
     /// Sets a chunk of the friendly device name, starting at a specific index
@@ -212,4 +152,44 @@ pub struct DeviceFriendlyNameLength {
 
     /// The length of the default friendly device name.
     pub default_name_length: u8,
+}
+
+/// 自定义名称的读取子功能号。
+const NAME_FUNCTION: u8 = 1;
+
+/// 默认名称的读取子功能号。
+const DEFAULT_NAME_FUNCTION: u8 = 2;
+
+impl DeviceFriendlyNameFeature {
+    /// 读取名称片段：两种名称只在子功能号上不同，报文形状一致。
+    ///
+    /// 设备总是回 15 字节，末尾不足部分补零。
+    ///
+    /// @param function 子功能号（[`NAME_FUNCTION`] 或 [`DEFAULT_NAME_FUNCTION`]）。
+    /// @param index 片段起始下标。
+    async fn name_chunk(&self, function: u8, index: u8) -> Result<[u8; 15], Hidpp20Error> {
+        let payload = self
+            .endpoint
+            .call(function, [index, 0x00, 0x00])
+            .await?
+            .extend_payload();
+
+        Ok([
+            payload[1],
+            payload[2],
+            payload[3],
+            payload[4],
+            payload[5],
+            payload[6],
+            payload[7],
+            payload[8],
+            payload[9],
+            payload[10],
+            payload[11],
+            payload[12],
+            payload[13],
+            payload[14],
+            payload[15],
+        ])
+    }
 }

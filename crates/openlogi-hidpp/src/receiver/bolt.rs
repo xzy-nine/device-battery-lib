@@ -106,11 +106,10 @@ impl Receiver {
     /// match the ones of any known Bolt receiver, this function will return
     /// [`ReceiverError::UnknownReceiver`].
     pub fn new(chan: Arc<HidppChannel>) -> Result<Self, ReceiverError> {
-        let (emitter, listener) = super::assemble_receiver(
-            Arc::clone(&chan),
-            ReceiverProtocol::Bolt,
-            |message| event::decode(message),
-        )?;
+        let (emitter, listener) =
+            super::assemble_receiver(Arc::clone(&chan), ReceiverProtocol::Bolt, |message| {
+                event::decode(message)
+            })?;
         Ok(Receiver {
             _listener: listener,
             chan,

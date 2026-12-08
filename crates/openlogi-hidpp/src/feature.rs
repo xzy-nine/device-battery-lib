@@ -54,6 +54,43 @@ pub mod unified_battery;
 pub mod vertical_scrolling;
 pub mod wireless_device_status;
 
+/// Reads a device name that the device exposes as a sequence of fixed-size
+/// chunks, until `count` bytes have been received.
+///
+/// The loop advances on the length of the string actually decoded rather than
+/// on the chunk index: a device may return fewer bytes than a full chunk, and
+/// stepping by a fixed chunk size would overshoot the real length.
+///
+/// `chunk` is passed the index the next chunk starts at and returns the bytes
+/// the device answered with. Trailing zero bytes used as padding are stripped
+/// from the result.
+///
+/// # Errors
+///
+/// Propagates whatever `chunk` returns, plus [`Hidpp20Error::UnsupportedResponse`]
+/// when a chunk is not valid UTF-8.
+pub(crate) async fn read_whole_name<F, Fut>(count: u8, mut chunk: F) -> Result<String, Hidpp20Error>
+where
+    F: FnMut(u8) -> Fut,
+    Fut: std::future::Future<Output = Result<Vec<u8>, Hidpp20Error>>,
+{
+    let mut string = String::with_capacity(count as usize);
+
+    let mut len = 0;
+    while len < count as usize {
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "len < count as usize and count is a u8, so len always fits in u8"
+        )]
+        let index = len as u8;
+        let part = chunk(index).await?;
+        string.push_str(str::from_utf8(&part).map_err(|_| Hidpp20Error::UnsupportedResponse)?);
+        len = string.len();
+    }
+
+    Ok(string.trim_end_matches(char::from(0)).to_string())
+}
+
 /// Represents a concrete implementation of a HID++2.0 device feature.
 pub trait Feature: Any + Send + Sync {}
 

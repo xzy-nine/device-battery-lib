@@ -5,7 +5,7 @@ use num_enum::{IntoPrimitive, TryFromPrimitive};
 use openlogi_hidpp_derive::Feature;
 
 use crate::{
-    feature::FeatureEndpoint,
+    feature::{FeatureEndpoint, read_whole_name},
     protocol::v20::{self, Hidpp20Error},
 };
 
@@ -47,20 +47,11 @@ impl DeviceTypeAndNameFeature {
     /// [`Self::get_device_name`] until all characters were received.
     pub async fn get_whole_device_name(&self) -> Result<String, Hidpp20Error> {
         let count = self.get_device_name_count().await?;
-        let mut string = String::with_capacity(count as usize);
-
-        let mut len = 0;
-        while len < count as usize {
-            #[expect(
-                clippy::cast_possible_truncation,
-                reason = "the loop condition `len < count as usize` bounds len below count: u8, so it always fits back in a u8"
-            )]
-            let part = self.get_device_name(len as u8).await?;
-            string.push_str(str::from_utf8(&part).map_err(|_| Hidpp20Error::UnsupportedResponse)?);
-            len = string.len();
-        }
-
-        Ok(string.trim_end_matches(char::from(0)).to_string())
+        read_whole_name(
+            count,
+            |index| async move { self.get_device_name(index).await },
+        )
+        .await
     }
 
     /// Retrieves the marketing type of the device.

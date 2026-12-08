@@ -165,10 +165,9 @@ impl HidppChannel {
         message: Message,
     ) -> Result<[u8; LONG_REPORT_LENGTH - 3], Hidpp10Error> {
         let response = Message::from(
-            self.send(
-                message.into(),
-                move |raw| is_rap_response(device, message_type, address, raw),
-            )
+            self.send(message.into(), move |raw| {
+                is_rap_response(device, message_type, address, raw)
+            })
             .await?,
         );
 

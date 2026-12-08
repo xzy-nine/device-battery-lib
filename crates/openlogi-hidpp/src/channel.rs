@@ -101,7 +101,7 @@ pub enum SwIdPolicy {
     /// A fixed id owned process-wide: `free(id)` runs exactly once when this
     /// policy is dropped, handing the lease back to the allocator — so
     /// concurrent opens of one HID node never share a correlation id.
-    /// (OpenLogi local addition.)
+    /// (`OpenLogi` local addition.)
     Leased {
         /// The leased id every request carries.
         id: RequestSwId,
@@ -344,18 +344,17 @@ impl HidppChannel {
         match &self.sw_id_policy {
             SwIdPolicy::Fixed(id) | SwIdPolicy::Leased { id, .. } => id.get(),
             SwIdPolicy::Rotating(counter) => {
-                // The closure always returns `Some`, so `fetch_update` never
+                // The closure always returns `Some`, so `try_update` never
                 // reports `Err`; both arms carry the same pre-update value.
-                let previous =
-                    match counter.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |old| {
-                        Some(if old & 0x0f == 0x0f {
-                            0x01
-                        } else {
-                            old.wrapping_add(1)
-                        })
-                    }) {
-                        Ok(previous) | Err(previous) => previous,
-                    };
+                let previous = match counter.try_update(Ordering::SeqCst, Ordering::SeqCst, |old| {
+                    Some(if old & 0x0f == 0x0f {
+                        0x01
+                    } else {
+                        old.wrapping_add(1)
+                    })
+                }) {
+                    Ok(previous) | Err(previous) => previous,
+                };
                 U4::from_lo(previous)
             }
         }
@@ -377,7 +376,7 @@ impl HidppChannel {
     /// with a long report, which still matches the request by header. A no-op on
     /// channels that advertise short support.
     ///
-    /// (OpenLogi local addition — candidate for upstreaming.)
+    /// (`OpenLogi` local addition — candidate for upstreaming.)
     fn normalize_outgoing(&self, msg: HidppMessage) -> HidppMessage {
         match msg {
             HidppMessage::Short(_) if !self.supports_short && self.supports_long => msg.widened(),

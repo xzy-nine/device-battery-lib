@@ -105,9 +105,7 @@ fn offline_device_without_battery_is_preserved() {
 fn enumerate_devices_supplies_its_own_runtime() {
     let lib = BatteryLib::new();
 
-    let snapshot = lib
-        .enumerate_devices()
-        .expect("枚举入口自身须提供运行时");
+    let snapshot = lib.enumerate_devices().expect("枚举入口自身须提供运行时");
 
     // 每台设备的标识都带厂商前缀；本机有没有设备不属于本层契约。
     for device in &snapshot.devices {
